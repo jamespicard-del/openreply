@@ -17,7 +17,7 @@ export {
 };
 
 export const RECONCILE_SCHEDULE_ID = "openreply-comment-reconcile";
-export const RECONCILE_CRON = "*/5 * * * *";
+export const RECONCILE_CRON = "0 * * * *";
 
 const QSTASH_ENV = [
   "QSTASH_TOKEN",
