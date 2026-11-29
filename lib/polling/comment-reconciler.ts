@@ -18,7 +18,7 @@
  *
  * With QUEUE_BACKEND=bullmq it runs on an interval in the worker process,
  * because Vercel's free crons only fire once a day. With QUEUE_BACKEND=qstash
- * the same sweep is invoked from /api/cron/reconcile-comments on a QStash
+ * the same sweep is invoked hourly from /api/cron/reconcile-comments on a QStash
  * schedule. Matching and sending reuse the worker's processComment, so rate
  * limiting and logging behave exactly as for webhook-delivered comments.
  *
@@ -279,8 +279,9 @@ async function sweepCampaign({
         mediaId,
         // When the sweep is looking at an ad, the campaign is bound to the post
         // the ad was made from: without this the worker matches nothing and
-        // drops the comment, so the sweep would enqueue it again every five
-        // minutes and never deliver it.
+        // drops the comment, so the sweep would enqueue it again on every
+        // pass — every five minutes in the worker, hourly on the QStash
+        // schedule — and never deliver it.
         originalMediaId:
           automation.postId && mediaId !== automation.postId
             ? automation.postId
