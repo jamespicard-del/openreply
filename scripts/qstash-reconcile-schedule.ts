@@ -1,5 +1,5 @@
 /**
- * Create or update the 5-minute comment reconcile schedule.
+ * Create or update the hourly comment reconcile schedule.
  *
  * Not run by tests, CI, or deploy. Run once at cutover:
  *   npx tsx scripts/qstash-reconcile-schedule.ts

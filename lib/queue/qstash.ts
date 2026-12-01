@@ -17,7 +17,10 @@ export {
 };
 
 export const RECONCILE_SCHEDULE_ID = "openreply-comment-reconcile";
-export const RECONCILE_CRON = "*/5 * * * *";
+// Neon Free suspends compute after 5 min idle, so a 5-minute cron kept it
+// awake 24/7 (~186 CU-h/month vs 100 quota). Hourly gives ~16 CU-h/month.
+// Zernio webhooks stay instant; missed comments get reconciled within an hour.
+export const RECONCILE_CRON = "0 * * * *";
 
 const QSTASH_ENV = [
   "QSTASH_TOKEN",
