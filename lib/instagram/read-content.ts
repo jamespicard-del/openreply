@@ -15,11 +15,13 @@ export async function getRecentMediaComments({
   mediaId,
   sinceMs,
   max = 800,
+  maxPages,
 }: {
   context: InstagramContext;
   mediaId: string;
   sinceMs: number;
   max?: number;
+  maxPages?: number;
 }): Promise<meta.InstagramComment[]> {
   if (context.provider === "META")
     return meta.getRecentMediaComments(
@@ -31,6 +33,7 @@ export async function getRecentMediaComments({
   const results: meta.InstagramComment[] = [];
   const seen = new Set<string>();
   let cursor: string | undefined;
+  let pages = 0;
   do {
     const query = new URLSearchParams({
       accountId: context.accountId,
@@ -56,7 +59,9 @@ export async function getRecentMediaComments({
       }))
     );
     cursor = page?.pagination?.hasMore ? page.pagination.cursor : undefined;
+    pages += 1;
     if (!cursor || seen.has(cursor)) break;
+    if (maxPages !== undefined && pages >= maxPages) break;
     seen.add(cursor);
   } while (results.length < max);
   return results

@@ -402,4 +402,19 @@ describe("comment reconcile schedule route", () => {
     const response = await reconcilePost(request());
     expect(response.status).toBe(401);
   });
+
+  it("returns a generic 500 when the sweep throws, without the error text", async () => {
+    vi.stubEnv("QUEUE_BACKEND", "qstash");
+    mocks.reconcileComments.mockRejectedValue(
+      new Error("connect ECONNREFUSED postgres://db.internal:5432/openreply")
+    );
+    const response = await reconcilePost(
+      request({ authorization: "Bearer cron-secret" })
+    );
+    expect(response.status).toBe(500);
+    const body = await response.text();
+    expect(body).not.toContain("postgres");
+    expect(body).not.toContain("ECONNREFUSED");
+    await expect(JSON.parse(body)).toEqual({ success: false });
+  });
 });

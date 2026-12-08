@@ -135,4 +135,18 @@ describe("comment polling does not recreate unsafe sends", () => {
         expect(data.commentId).toBe("new");
     },
   );
+
+  it("stops before the function time limit instead of letting the invocation die", async () => {
+    queueAdd.mockClear();
+    await reconcileComments({ deadlineMs: -1 });
+    expect(queueAdd).not.toHaveBeenCalled();
+    expect(mockPrisma.operationalEvent.create).toHaveBeenCalledWith({
+      data: expect.objectContaining({
+        level: "WARNING",
+        payload: expect.objectContaining({
+          errors: ["Sweep stopped to stay inside the function time limit"],
+        }),
+      }),
+    });
+  });
 });

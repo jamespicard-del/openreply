@@ -51,6 +51,12 @@ const LOOKBACK_HOURS = Number(process.env.COMMENT_POLL_LOOKBACK_HOURS ?? 72);
 const MAX_NEW_PER_SWEEP = Number(process.env.COMMENT_POLL_MAX_PER_SWEEP ?? 30);
 // For "any post" campaigns, how many recent posts to scan.
 const RECENT_MEDIA_LIMIT = 10;
+// Stay under the 60s function cap. A sweep that runs into the platform kill
+// is what QStash records as a 500; stopping here lets the next run continue.
+const SWEEP_BUDGET_MS = 45_000;
+// Two Zernio pages per post. Each call can take up to 30s, so an uncapped
+// walk of a large thread cannot finish inside the function limit.
+const RECONCILE_COMMENT_PAGES = 2;
 
 interface SweepStat {
   campaign: string;
@@ -69,7 +75,10 @@ function errMessage(error: unknown): string {
 }
 
 /** One reconciliation pass across every active campaign. */
-export async function reconcileComments(): Promise<void> {
+export async function reconcileComments(options?: {
+  deadlineMs?: number;
+}): Promise<void> {
+  const deadline = Date.now() + (options?.deadlineMs ?? SWEEP_BUDGET_MS);
   const automations = await prisma.automation.findMany({
     where: { isActive: true },
     select: {
@@ -100,6 +109,17 @@ export async function reconcileComments(): Promise<void> {
   const tokenCache = new Map<string, InstagramContext | null>();
 
   for (const automation of automations) {
+    if (Date.now() >= deadline) {
+      await recordSweep(automation.workspaceId, {
+        campaign: automation.name,
+        keywords: automation.keywords.join(","),
+        matched: 0,
+        alreadyReplied: 0,
+        enqueued: 0,
+        errors: ["Sweep stopped to stay inside the function time limit"],
+      });
+      break;
+    }
     const stat = await sweepCampaign({
       automation: automation,
       sinceMs: sinceMs,
@@ -198,6 +218,7 @@ async function sweepCampaign({
         context: accessToken,
         mediaId: mediaId,
         sinceMs: sinceMs,
+        maxPages: RECONCILE_COMMENT_PAGES,
       });
     } catch (error) {
       stat.errors.push(`Comments ${mediaId}: ${errMessage(error)}`);

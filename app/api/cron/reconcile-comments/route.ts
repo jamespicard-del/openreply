@@ -54,9 +54,19 @@ async function handle(request: Request) {
     });
   }
 
-  const attached = await attachPendingNextReels();
-  await reconcileComments();
-  return NextResponse.json({ success: true, attached });
+  try {
+    const attached = await attachPendingNextReels();
+    await reconcileComments();
+    return NextResponse.json({ success: true, attached });
+  } catch (error) {
+    // The message can include a database host. Keep it off the HTTP body
+    // QStash stores, and off this log line.
+    console.error(
+      "[reconcile] sweep failed",
+      error instanceof Error ? error.name : "error"
+    );
+    return NextResponse.json({ success: false }, { status: 500 });
+  }
 }
 
 export async function GET(request: Request) {
