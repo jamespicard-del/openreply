@@ -27,8 +27,9 @@ describe("tracked link redirect route", () => {
       id: "link_123",
       workspaceId: "workspace_123",
       automationId: "automation_123",
-      destinationUrl: "https://example.com/offer",
+      destinationUrl: "https://jpmetrix.com/goulot",
       automation: {
+        name: "Offer",
         instagramAccountId: "instagram_account_123",
       },
     });
@@ -46,7 +47,9 @@ describe("tracked link redirect route", () => {
     );
 
     expect(response.status).toBe(302);
-    expect(response.headers.get("location")).toBe("https://example.com/offer");
+    expect(response.headers.get("location")).toBe(
+      "https://jpmetrix.com/goulot?utm_source=instagram&utm_medium=dm&utm_campaign=Offer"
+    );
     expect(mockPrisma.trackedLink.findUnique).toHaveBeenCalledWith({
       where: { slug: "abc123" },
       select: expect.any(Object),
@@ -68,8 +71,8 @@ describe("tracked link redirect route", () => {
       id: "link_123",
       workspaceId: "workspace_123",
       automationId: "automation_123",
-      destinationUrl: "https://example.com/offer",
-      automation: { instagramAccountId: "instagram_account_123" },
+      destinationUrl: "https://jpmetrix.com/goulot?lang=fr",
+      automation: { name: "Offer", instagramAccountId: "instagram_account_123" },
     });
     mockPrisma.linkClick.create.mockResolvedValue({});
     const token = "AbCdEfGhIjKlMnOpQrSt_-";
@@ -86,11 +89,45 @@ describe("tracked link redirect route", () => {
         { params: Promise.resolve({ slug: "abc123" }) }
       );
 
-      expect(response.headers.get("location")).toBe("https://example.com/offer");
+      const location = new URL(response.headers.get("location")!);
+      expect(location.origin + location.pathname).toBe("https://jpmetrix.com/goulot");
+      expect(location.searchParams.get("lang")).toBe("fr");
+      expect(location.searchParams.get("utm_source")).toBe("instagram");
+      expect(location.searchParams.get("utm_medium")).toBe("dm");
+      expect(location.searchParams.get("utm_campaign")).toBe("Offer");
+      expect(location.searchParams.get("ref")).toBe(expected);
       expect(mockPrisma.linkClick.create).toHaveBeenLastCalledWith({
         data: expect.objectContaining({ recipientHash: expected }),
       });
     }
+  });
+
+  it("keeps utm values already on the quiz and still replaces ref", async () => {
+    const token = "AbCdEfGhIjKlMnOpQrSt_-";
+    mockPrisma.trackedLink.findUnique.mockResolvedValue({
+      id: "link_123",
+      workspaceId: "workspace_123",
+      automationId: "automation_123",
+      destinationUrl:
+        "https://jpmetrix.com/goulot?utm_source=partner&utm_campaign=launch&ref=old&lang=fr",
+      automation: { name: "Offer", instagramAccountId: "instagram_account_123" },
+    });
+    mockPrisma.linkClick.create.mockResolvedValue({});
+
+    const response = await GET(
+      new Request(`https://manychat-alternative.com/r/abc123?r=${token}`) as Parameters<
+        typeof GET
+      >[0],
+      { params: Promise.resolve({ slug: "abc123" }) }
+    );
+
+    const location = new URL(response.headers.get("location")!);
+    expect(location.origin + location.pathname).toBe("https://jpmetrix.com/goulot");
+    expect(location.searchParams.get("utm_source")).toBe("partner");
+    expect(location.searchParams.get("utm_medium")).toBe("dm");
+    expect(location.searchParams.get("utm_campaign")).toBe("launch");
+    expect(location.searchParams.get("lang")).toBe("fr");
+    expect(location.searchParams.get("ref")).toBe(token);
   });
 
   it("redirects unknown slugs to the homepage without logging a click", async () => {

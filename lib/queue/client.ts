@@ -67,6 +67,15 @@ export interface ProcessFollowUpJob {
   commenterName?: string | null;
 }
 
+// Fixed 3h / 20h reminder after a tap or a LIEN reply. The copy is chosen
+// when the job runs, from whether LinkClick has a row for this recipient.
+export interface ProcessIgNudgeJob {
+  accountConnectionId?: string;
+  instagramAccountId: string;
+  conversationId: string;
+  slot: "3h" | "20h";
+}
+
 // An inbound DM from a user. Campaigns with `dmTriggerEnabled` whose keywords
 // match the text reply to the sender.
 export interface ProcessMessageJob {
@@ -81,7 +90,8 @@ export type DmQueueJob =
   | ProcessCommentJob
   | ProcessPostbackJob
   | ProcessFollowUpJob
-  | ProcessMessageJob;
+  | ProcessMessageJob
+  | ProcessIgNudgeJob;
 
 export const POSTBACK_JOB_NAME = "process-postback";
 export const FOLLOWUP_JOB_NAME = "process-followup";
