@@ -76,15 +76,24 @@ export async function attachPendingNextReels(): Promise<AttachNextReelResult> {
       );
       if (!nextReel) continue;
 
-      await prisma.automation.update({
-        where: { id: automation.id },
-        data: {
-          postId: nextReel.id,
-          postUrl: nextReel.permalink ?? null,
-          pendingNextReel: false,
-        },
-      });
-      bound += 1;
+      try {
+        await prisma.automation.update({
+          where: { id: automation.id },
+          data: {
+            postId: nextReel.id,
+            postUrl: nextReel.permalink ?? null,
+            pendingNextReel: false,
+          },
+        });
+        bound += 1;
+      } catch (error) {
+        failures.push(account.id);
+        console.error(
+          "[attach-next-reel] bind failed",
+          account.id,
+          error instanceof Error ? error.name : "error"
+        );
+      }
     }
   }
 

@@ -112,6 +112,20 @@ describe("Instagram provider boundary", () => {
     expect(result[0].replies?.data?.[0].from?.id).toBe("ig");
     expect(fetchMock.mock.calls[1][0]).toContain("cursor=next");
   });
+  it("stops after maxPages even when the thread says it has more", async () => {
+    respond({
+      comments: [{ id: "c", message: "yes", createdTime: "2026-09-01", from: { id: "person" } }],
+      pagination: { hasMore: true, cursor: "next" },
+    });
+    const result = await getRecentMediaComments({
+      context,
+      mediaId: "post",
+      sinceMs: 0,
+      maxPages: 1,
+    });
+    expect(result.map((comment) => comment.id)).toEqual(["c"]);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
   it("keeps unavailable follower status unknown", async () => {
     respond({ isFollower: null, unavailableReason: "consent_required" });
     expect(
