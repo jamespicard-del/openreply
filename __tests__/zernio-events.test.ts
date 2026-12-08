@@ -31,6 +31,14 @@ describe('Zernio event boundary', () => {
     expect(parsePostbackEvents(result!)).toEqual([{ instagramAccountId: 'ig1', userId: 'person1', payload: 'reveal:campaign1', mid: 'native-mid' }]);
     expect(parseMessageEvents(result!)).toEqual([]);
   });
+  it('also maps interactiveId when that is the only tap id, and keeps a null metadata as text', () => {
+    const interactive = normalizeZernioEvent({ account, payload: { ...envelope, event: 'message.received', message: { platformMessageId: 'native-mid', direction: 'incoming', text: null, sender: { id: 'person1' } }, metadata: { interactiveType: 'button_reply', interactiveId: 'reveal:campaign1' } } });
+    expect(parsePostbackEvents(interactive!)).toEqual([{ instagramAccountId: 'ig1', userId: 'person1', payload: 'reveal:campaign1', mid: 'native-mid' }]);
+    expect(parseMessageEvents(interactive!)).toEqual([]);
+    const text = normalizeZernioEvent({ account, payload: { ...envelope, event: 'message.received', message: { platformMessageId: 'mid', direction: 'incoming', text: 'bonjour', sender: { id: 'person1' } }, metadata: null } });
+    expect(parseMessageEvents(text!)[0]?.messageText).toBe('bonjour');
+    expect(parsePostbackEvents(text!)).toEqual([]);
+  });
   it('maps inbound story text and read receipts to their existing handlers', () => {
     const result = normalizeZernioEvent({ account, payload: { ...envelope, event: 'message.received', message: { platformMessageId: 'mid', direction: 'incoming', text: 'LINK', sender: { id: 'person1' } } } });
     expect(parseMessageEvents(result!)[0]).toEqual({ instagramAccountId: 'ig1', messageId: 'mid', messageText: 'LINK', senderId: 'person1' });

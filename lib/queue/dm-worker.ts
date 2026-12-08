@@ -17,6 +17,7 @@ import {
   type ProcessMessageJob,
   type ProcessPostbackJob,
   type ProcessFollowUpJob,
+  type ProcessIgNudgeJob,
 } from "./client";
 import { DM_JOB_BACKOFF_MS } from "./backoff";
 import { enqueueDmJob } from "./enqueue";
@@ -60,6 +61,18 @@ import {
 } from "@/lib/tracking/message";
 import { TRACKED_LINK_ORDER } from "@/lib/tracking/link-order";
 import { hashRecipientId } from "@/lib/tracking/server";
+import {
+  executeIgNudge,
+  openWindowAndScheduleNudges,
+  rememberIgRecipient,
+} from "@/lib/instagram/ig-session";
+import { forwardUnmatchedReply } from "@/lib/instagram/reply-relay";
+import {
+  IG_NUDGE_JOB_NAME,
+  OPENING_DM_TEXT_FALLBACK,
+  isLienReply,
+  isNonFollowerButtonRejection,
+} from "@/lib/instagram/setting-flow";
 
 import { ZernioApiError } from "@/lib/zernio/client";
 
@@ -677,17 +690,38 @@ async function processComment(job: RunnableDmJob<ProcessCommentJob>): Promise<vo
           commenterName,
           trackedLinks: [],
         });
-        await sendPrivateReplyWithButton({
-          context: accessToken,
-          instagramAccountId: automation.instagramAccount.instagramId,
-          commentId: commentId,
-          text: openingText,
-          buttonTitle: automation.openingDmButtonLabel as string,
-          // The ":open" marker tells a tap here apart from the follow prompt's
-          // own "I'm following" button, which sends the same prefix.
-          payload: `${automation.requireFollow ? "followcheck" : "reveal"}:${automation.id}:open`,
-          postId: mediaId,
-        });
+        try {
+          await sendPrivateReplyWithButton({
+            context: accessToken,
+            instagramAccountId: automation.instagramAccount.instagramId,
+            commentId: commentId,
+            text: openingText,
+            buttonTitle: automation.openingDmButtonLabel as string,
+            // The ":open" marker tells a tap here apart from the follow prompt's
+            // own "I'm following" button, which sends the same prefix.
+            payload: `${automation.requireFollow ? "followcheck" : "reveal"}:${automation.id}:open`,
+            postId: mediaId,
+          });
+        } catch (buttonError) {
+          // Non-followers cannot receive a postback button (Meta subcode
+          // 1545133). One plain-text private reply asks them to answer LIEN,
+          // which opens the 24h window. Any other rejection is left as-is.
+          if (!isNonFollowerButtonRejection(buttonError)) throw buttonError;
+          await sendPrivateReply({
+            context: accessToken,
+            instagramAccountId: automation.instagramAccount.instagramId,
+            commentId: commentId,
+            message: OPENING_DM_TEXT_FALLBACK,
+            postId: mediaId,
+          });
+        }
+        await rememberIgRecipient({
+          workspaceId: automation.workspaceId,
+          automationId: automation.id,
+          instagramAccountId: automation.instagramAccountId,
+          commenterId,
+          commenterName,
+        }).catch(() => {});
       } else if (sendFollowPrompt) {
         const promptText = renderMessageWithoutLink({
           message:
@@ -1132,6 +1166,21 @@ async function processPostback(job: RunnableDmJob<ProcessPostbackJob>): Promise<
       );
       return;
     }
+    // A read fallback is not a tap: the 24h window is still closed. A real
+    // tap (or the LIEN reply, which enqueues a non-fallback reveal) opens it.
+    // Fixed nudges belong to the opening-DM setting flow only.
+    if (!fallback && automation.openingDmEnabled) {
+      await openWindowAndScheduleNudges({
+        workspaceId: automation.workspaceId,
+        automationId: automation.id,
+        instagramAccountId: automation.instagramAccountId,
+        platformAccountId: automation.instagramAccount.instagramId,
+        commenterId: userId,
+        commenterName,
+      }).catch(() => {
+        console.error("[ig-nudge] schedule failed");
+      });
+    }
     // Optional appreciation follow-up: once the link has been delivered, send a
     // short thank-you. It is scheduled as its own delayed job so it can go out
     // some minutes later (followUpDelayMinutes) rather than immediately. The
@@ -1287,6 +1336,34 @@ async function processFollowUp(job: RunnableDmJob<ProcessFollowUpJob>): Promise<
 async function processMessage(job: RunnableDmJob<ProcessMessageJob>): Promise<void> {
   const { instagramAccountId, messageId, messageText, senderId } = job.data;
 
+  if (isLienReply(messageText)) {
+    const session = await prisma.igConversation.findFirst({
+      where: {
+        commenterId: senderId,
+        instagramAccount: { instagramId: instagramAccountId },
+        automation: { isActive: true, openingDmEnabled: true },
+      },
+      orderBy: { updatedAt: "desc" },
+      select: { automationId: true, instagramAccountId: true },
+    });
+    if (session) {
+      await enqueueDmJob(
+        POSTBACK_JOB_NAME,
+        {
+          instagramAccountId,
+          accountConnectionId: session.instagramAccountId,
+          userId: senderId,
+          payload: `reveal:${session.automationId}`,
+          mid: `lien_${messageId}`,
+        },
+        {
+          jobId: `lien_${instagramAccountId}_${Buffer.from(messageId).toString("base64url")}`,
+        }
+      );
+      return;
+    }
+  }
+
   const automations = await prisma.automation.findMany({
     where: {
       ...connectionScope(job.data),
@@ -1306,6 +1383,7 @@ async function processMessage(job: RunnableDmJob<ProcessMessageJob>): Promise<vo
   });
 
   const dedupeId = `dm:${messageId}`;
+  let matchedAny = false;
 
   for (const automation of automations) {
     const matchResult = automation.matchAnyWord
@@ -1317,6 +1395,7 @@ async function processMessage(job: RunnableDmJob<ProcessMessageJob>): Promise<vo
         );
 
     if (!matchResult.matched) continue;
+    matchedAny = true;
 
     const existingLog = await prisma.dmLog.findUnique({
       where: {
@@ -1539,6 +1618,52 @@ async function processMessage(job: RunnableDmJob<ProcessMessageJob>): Promise<vo
       throw error;
     }
   }
+
+  if (!matchedAny) {
+    await forwardUnmatchedReply({
+      instagramAccountId,
+      senderId,
+      messageId,
+      text: messageText,
+    });
+  }
+}
+
+async function processIgNudge(job: RunnableDmJob<ProcessIgNudgeJob>): Promise<void> {
+  const { conversationId, slot, instagramAccountId } = job.data;
+  if (slot !== "3h" && slot !== "20h") return;
+  const conversation = await prisma.igConversation.findUnique({
+    where: { id: conversationId },
+    include: { instagramAccount: true },
+  });
+  if (
+    !conversation ||
+    conversation.instagramAccount.instagramId !== instagramAccountId ||
+    !hasInstagramCredentials(conversation.instagramAccount)
+  ) {
+    return;
+  }
+  let context: InstagramContext;
+  try {
+    context = await createInstagramContext(
+      conversation.instagramAccount,
+      `${job.id}:nudge`
+    );
+  } catch {
+    return;
+  }
+  await executeIgNudge({
+    conversationId,
+    slot,
+    send: async (text) => {
+      await sendDirectMessage({
+        context,
+        instagramAccountId: conversation.instagramAccount.instagramId,
+        userId: conversation.commenterId,
+        message: text,
+      });
+    },
+  });
 }
 
 async function dispatchJob(job: RunnableDmJob): Promise<void> {
@@ -1550,6 +1675,9 @@ async function dispatchJob(job: RunnableDmJob): Promise<void> {
   }
   if (job.name === MESSAGE_JOB_NAME) {
     return processMessage(job as RunnableDmJob<ProcessMessageJob>);
+  }
+  if (job.name === IG_NUDGE_JOB_NAME) {
+    return processIgNudge(job as RunnableDmJob<ProcessIgNudgeJob>);
   }
   return processComment(job as RunnableDmJob<ProcessCommentJob>);
 }

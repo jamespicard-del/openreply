@@ -38,6 +38,21 @@ const {
     operationalEvent: {
       create: vi.fn(),
     },
+    igConversation: {
+      upsert: vi.fn(),
+      update: vi.fn(),
+      findFirst: vi.fn(),
+      findUnique: vi.fn(),
+      findMany: vi.fn(),
+    },
+    igNudgeDelivery: {
+      create: vi.fn(),
+      update: vi.fn(),
+      delete: vi.fn(),
+    },
+    linkClick: {
+      findFirst: vi.fn(),
+    },
   },
   mockSendPrivateReply: vi.fn(),
   mockSendPrivateReplyWithLinkButton: vi.fn(),
@@ -255,6 +270,18 @@ beforeEach(() => {
     workspaceId: "workspace_123",
   });
   mockPrisma.operationalEvent.create.mockResolvedValue({});
+  mockPrisma.igConversation.upsert.mockResolvedValue({
+    id: "conv_1",
+    windowOpenedAt: new Date("2026-12-08T00:00:00.000Z"),
+  });
+  mockPrisma.igConversation.update.mockResolvedValue({});
+  mockPrisma.igConversation.findFirst.mockResolvedValue(null);
+  mockPrisma.igConversation.findUnique.mockResolvedValue(null);
+  mockPrisma.igConversation.findMany.mockResolvedValue([]);
+  mockPrisma.igNudgeDelivery.create.mockResolvedValue({});
+  mockPrisma.igNudgeDelivery.update.mockResolvedValue({});
+  mockPrisma.igNudgeDelivery.delete.mockResolvedValue({});
+  mockPrisma.linkClick.findFirst.mockResolvedValue(null);
   mockDecryptToken.mockReturnValue("decrypted_token");
   mockMatchKeywords.mockReturnValue({ matched: true, matchedKeyword: "LINK" });
   mockReserveWorkspaceDMSend.mockResolvedValue({
@@ -721,6 +748,82 @@ describe("DM Worker — Full Pipeline", () => {
     expect(mockSendPrivateReplyWithLinkButton).not.toHaveBeenCalled();
   });
 
+  it("sends one plain-text fallback when Meta refuses the button for a non-follower", async () => {
+    mockPrisma.automation.findMany.mockResolvedValue([
+      {
+        ...mockAutomation,
+        openingDmEnabled: true,
+        openingDmMessage: "Voici ton accès",
+        openingDmButtonLabel: "Envoie-moi le lien",
+      },
+    ]);
+    mockSendPrivateReplyWithButton.mockRejectedValue(
+      new MetaApiError(
+        10,
+        1545133,
+        undefined,
+        "The user is not a follower [code=10 sub=1545133]"
+      )
+    );
+
+    await getProcessor()(createMockJob());
+
+    expect(mockSendPrivateReplyWithButton).toHaveBeenCalledTimes(1);
+    expect(mockSendPrivateReply).toHaveBeenCalledTimes(1);
+    expect(mockSendPrivateReply).toHaveBeenCalledWith(
+      "decrypted_token",
+      "ig_456",
+      "comment_555",
+      "Réponds LIEN"
+    );
+    expect(mockPrisma.igConversation.upsert).toHaveBeenCalled();
+  });
+
+  it("does not replace a different button rejection with the LIEN fallback", async () => {
+    mockPrisma.automation.findMany.mockResolvedValue([
+      {
+        ...mockAutomation,
+        openingDmEnabled: true,
+        openingDmMessage: "Voici ton accès",
+        openingDmButtonLabel: "Envoie-moi le lien",
+      },
+    ]);
+    mockSendPrivateReplyWithButton.mockRejectedValue(
+      new MetaApiError(100, undefined, undefined, "The comment is invalid for a private reply")
+    );
+
+    await expect(getProcessor()(createMockJob())).rejects.toThrow(
+      /invalid for a private reply/
+    );
+    expect(mockSendPrivateReply).not.toHaveBeenCalled();
+  });
+
+  it("schedules the 3h and 20h nudges after an opening-DM tap", async () => {
+    mockPrisma.automation.findMany.mockResolvedValue([]);
+    mockPrisma.automation.findFirst.mockResolvedValue({
+      ...mockAutomation,
+      openingDmEnabled: true,
+      trackedLinks: [],
+    });
+
+    await getProcessor()(
+      createMockPostbackJob({
+        instagramAccountId: "ig_456",
+        userId: "commenter_999",
+        payload: "reveal:auto_789:open",
+      })
+    );
+
+    const nudgeCalls = mockQueueAdd.mock.calls.filter(
+      (call) => call[0] === "process-ig-nudge"
+    );
+    expect(nudgeCalls.map((call) => call[1].slot).sort()).toEqual(["20h", "3h"]);
+    expect(nudgeCalls.map((call) => call[2].delay).sort()).toEqual([
+      3 * 60 * 60 * 1000,
+      20 * 60 * 60 * 1000,
+    ]);
+  });
+
   it("should deliver the next DM from a read fallback when no button tap has sent it yet", async () => {
     mockPrisma.automation.findMany.mockResolvedValue([]);
     mockPrisma.automation.findFirst.mockResolvedValue({
@@ -1061,6 +1164,25 @@ describe("DM Worker — DM keyword trigger", () => {
 
     expect(mockSendDirectMessage).not.toHaveBeenCalled();
     expect(mockSendDirectMessageWithLinkButton).not.toHaveBeenCalled();
+  });
+
+  it("turns a LIEN reply into the reveal and leaves other free text unmatched", async () => {
+    mockPrisma.igConversation.findFirst.mockResolvedValue({
+      automationId: "auto_789",
+      instagramAccountId: "ig_account_row_1",
+    });
+
+    await getProcessor()(createMockMessageJob({ messageText: "LIEN" }));
+
+    expect(mockQueueAdd).toHaveBeenCalledWith(
+      "process-postback",
+      expect.objectContaining({
+        userId: "commenter_999",
+        payload: "reveal:auto_789",
+      }),
+      expect.objectContaining({ jobId: expect.stringMatching(/^lien_ig_456_/) })
+    );
+    expect(mockSendDirectMessage).not.toHaveBeenCalled();
   });
 
   it("should log the reply against the inbound message id for dedup", async () => {

@@ -141,6 +141,29 @@ describe("Instagram provider boundary", () => {
       expect(fetchMock.mock.calls[0][1].cache).toBe("no-store");
     }
   );
+  it("keeps Meta's button subcode and drops the rest of the error body", async () => {
+    respond(
+      {
+        error: "secret token",
+        platformError: { error_subcode: 1545133, message: "do not log" },
+      },
+      400
+    );
+    await expect(
+      zernioRequest({ apiKey: "secret", path: "/inbox/comments/post/c/private-reply" })
+    ).rejects.toMatchObject({
+      name: "ZernioApiError",
+      code: 400,
+      subcode: 1545133,
+      message: "Zernio request failed (HTTP 400)",
+    });
+  });
+  it("does not throw when a comment page omits the comments array", async () => {
+    respond({ pagination: { hasMore: false } });
+    await expect(
+      getRecentMediaComments({ context, mediaId: "post", sinceMs: 0 })
+    ).resolves.toEqual([]);
+  });
 });
 
 it("uses only selected-account synced insights and never default zeros", async () => {

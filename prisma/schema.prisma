@@ -83,6 +83,7 @@ model Workspace {
   dmLogs            DmLog[]
   trackedLinks      TrackedLink[]
   linkClicks        LinkClick[]
+  igConversations   IgConversation[]
   webhookEvents     WebhookEvent[]
   operationalEvents OperationalEvent[]
 
@@ -143,6 +144,7 @@ model InstagramAccount {
   automations Automation[]
   dmLogs      DmLog[]
   linkClicks  LinkClick[]
+  igConversations IgConversation[]
   followerSnapshots FollowerSnapshot[]
 
   @@index([workspaceId])
@@ -214,6 +216,7 @@ model Automation {
   dmLogs           DmLog[]
   trackedLinks     TrackedLink[]
   linkClicks       LinkClick[]
+  igConversations  IgConversation[]
 
   @@index([workspaceId])
   @@index([instagramAccountId])
@@ -418,4 +421,47 @@ model ZernioConnection {
 model PostbackDelivery {
   id String @id
   createdAt DateTime @default(now())
+}
+
+// One row per commenter per campaign. recipientHash is hashRecipientId(commenterId),
+// the same token carried as ?r= on tracked links and forwarded as ref.
+// windowOpenedAt is set when they tap the opening button or reply LIEN, which
+// is what opens Instagram's 24-hour messaging window.
+model IgConversation {
+  id                 String    @id @default(cuid())
+  workspaceId        String
+  automationId       String
+  instagramAccountId String
+  commenterId        String
+  commenterName      String?
+  recipientHash      String
+  windowOpenedAt     DateTime?
+  linkSentAt         DateTime?
+  createdAt          DateTime  @default(now())
+  updatedAt          DateTime  @updatedAt
+
+  workspace        Workspace         @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  automation       Automation        @relation(fields: [automationId], references: [id], onDelete: Cascade)
+  instagramAccount InstagramAccount  @relation(fields: [instagramAccountId], references: [id], onDelete: Cascade)
+  nudges           IgNudgeDelivery[]
+
+  @@unique([automationId, commenterId])
+  @@index([recipientHash])
+  @@index([instagramAccountId, commenterId])
+}
+
+// One claim per conversation per slot. The row is inserted before the send so
+// a QStash retry of the same nudge cannot deliver it twice.
+model IgNudgeDelivery {
+  id             String    @id
+  conversationId String
+  slot           String
+  kind           String?
+  sentAt         DateTime?
+  createdAt      DateTime  @default(now())
+
+  conversation IgConversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+
+  @@unique([conversationId, slot])
+  @@index([conversationId])
 }

@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/db/client";
+import { appendQuizTracking } from "@/lib/instagram/setting-flow";
 import {
   getRequestIp,
   hashClickIp,
@@ -21,6 +22,7 @@ export async function GET(request: NextRequest, { params }: RedirectRouteProps) 
       destinationUrl: true,
       automation: {
         select: {
+          name: true,
           instagramAccountId: true,
         },
       },
@@ -46,5 +48,10 @@ export async function GET(request: NextRequest, { params }: RedirectRouteProps) 
     },
   });
 
-  return NextResponse.redirect(trackedLink.destinationUrl, { status: 302 });
+  const ref = parseRecipientToken(new URL(request.url).searchParams.get("r"));
+  const destination = appendQuizTracking(trackedLink.destinationUrl, {
+    ref,
+    campaign: trackedLink.automation.name,
+  });
+  return NextResponse.redirect(destination, { status: 302 });
 }

@@ -38,14 +38,16 @@ export async function getRecentMediaComments({
       ...(cursor ? { cursor } : {}),
     });
     const page = await zernioRequest<{
-      comments: Comment[];
+      comments?: Comment[];
       pagination?: { hasMore: boolean; cursor?: string };
     }>({
       apiKey: context.apiKey,
       path: `/inbox/comments/${encodeURIComponent(mediaId)}?${query}`,
     });
+    // Missing `comments` is an empty page, not a throw.
+    const rawComments = Array.isArray(page?.comments) ? page.comments : [];
     results.push(
-      ...page.comments.map((c) => ({
+      ...rawComments.map((c) => ({
         id: c.id,
         text: c.message,
         timestamp: c.createdTime,
@@ -53,7 +55,7 @@ export async function getRecentMediaComments({
         replies: { data: c.replies?.map((r) => ({ id: r.id, from: r.from })) },
       }))
     );
-    cursor = page.pagination?.hasMore ? page.pagination.cursor : undefined;
+    cursor = page?.pagination?.hasMore ? page.pagination.cursor : undefined;
     if (!cursor || seen.has(cursor)) break;
     seen.add(cursor);
   } while (results.length < max);

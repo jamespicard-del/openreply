@@ -25,6 +25,7 @@ const PROCESS_NAMES = new Set([
   POSTBACK_JOB_NAME,
   FOLLOWUP_JOB_NAME,
   MESSAGE_JOB_NAME,
+  "process-ig-nudge",
 ]);
 
 const jobBodySchema = z.discriminatedUnion("kind", [
