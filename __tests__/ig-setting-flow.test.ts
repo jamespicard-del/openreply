@@ -50,18 +50,32 @@ describe("opening DM fallback and LIEN", () => {
 });
 
 describe("quiz redirect query", () => {
-  it("forwards r as ref and sets the instagram dm campaign tags", () => {
+  it("forwards r as ref onto the goulot quiz and fills missing utm tags", () => {
     const ref = hashRecipientId("17841400000000001");
     const destination = appendQuizTracking(
-      "https://quiz.example/start?keep=1",
+      "https://jpmetrix.com/goulot?keep=1",
       { ref, campaign: "Quiz novembre" }
     );
     const url = new URL(destination);
+    expect(url.origin + url.pathname).toBe("https://jpmetrix.com/goulot");
     expect(url.searchParams.get("keep")).toBe("1");
     expect(url.searchParams.get("ref")).toBe(ref);
     expect(url.searchParams.get("utm_source")).toBe("instagram");
     expect(url.searchParams.get("utm_medium")).toBe("dm");
     expect(url.searchParams.get("utm_campaign")).toBe("Quiz novembre");
+  });
+
+  it("keeps utm values already on the destination and still replaces ref", () => {
+    const destination = appendQuizTracking(
+      "https://jpmetrix.com/goulot?utm_source=partner&utm_medium=bio&utm_campaign=launch&ref=old&lang=fr",
+      { ref: "AbCdEfGhIjKlMnOpQrSt12", campaign: "Quiz novembre" }
+    );
+    const url = new URL(destination);
+    expect(url.searchParams.get("utm_source")).toBe("partner");
+    expect(url.searchParams.get("utm_medium")).toBe("bio");
+    expect(url.searchParams.get("utm_campaign")).toBe("launch");
+    expect(url.searchParams.get("lang")).toBe("fr");
+    expect(url.searchParams.get("ref")).toBe("AbCdEfGhIjKlMnOpQrSt12");
   });
 
   it("leaves a non-url destination untouched", () => {

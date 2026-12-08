@@ -72,7 +72,9 @@ export function campaignUtmValue(name: string | null | undefined): string {
 
 /**
  * Forward the tracked-link `r` token as `ref`, plus the Instagram DM campaign
- * tags, onto the quiz URL. Existing unrelated query params are kept.
+ * tags, onto the automation destination (the quiz at jpmetrix.com/goulot).
+ * Params already on that URL stay. A UTM that is already set is kept; `ref`
+ * is always replaced by the recipient token.
  */
 export function appendQuizTracking(
   destinationUrl: string,
@@ -85,10 +87,16 @@ export function appendQuizTracking(
     return destinationUrl;
   }
   if (input.ref) url.searchParams.set("ref", input.ref);
-  url.searchParams.set("utm_source", "instagram");
-  url.searchParams.set("utm_medium", "dm");
-  url.searchParams.set("utm_campaign", campaignUtmValue(input.campaign));
+  setUtmIfAbsent(url, "utm_source", "instagram");
+  setUtmIfAbsent(url, "utm_medium", "dm");
+  setUtmIfAbsent(url, "utm_campaign", campaignUtmValue(input.campaign));
   return url.toString();
+}
+
+function setUtmIfAbsent(url: URL, key: string, value: string) {
+  const current = url.searchParams.get(key);
+  if (current && current.trim()) return;
+  url.searchParams.set(key, value);
 }
 
 /** Same hash upstream stores on ServiceKey.tokenHash: sha256 hex of the raw token. */
