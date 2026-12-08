@@ -4,12 +4,10 @@ import {
   createInstagramContext,
   sendDirectMessage,
 } from "@/lib/instagram/provider";
-import { findIgRecipient } from "@/lib/instagram/ig-session";
+import { findIgRecipient, markRefConverted } from "@/lib/instagram/ig-session";
 import {
-  IG_SERVICE_KEY_ENV,
-  bearerToken,
+  isServiceRequestAuthorized,
   messagingWindow,
-  serviceKeysMatch,
 } from "@/lib/instagram/setting-flow";
 import { parseRecipientToken } from "@/lib/tracking/server";
 
@@ -19,17 +17,11 @@ export const dynamic = "force-dynamic";
 const postBody = z.object({
   ref: z.string().min(1),
   text: z.string().trim().min(1).max(1000),
+  markConverted: z.boolean().optional(),
 });
 
 function unauthorized() {
   return NextResponse.json({ error: "unauthorized" }, { status: 401 });
-}
-
-function authorize(request: Request): boolean {
-  const expected = process.env[IG_SERVICE_KEY_ENV];
-  const presented = bearerToken(request.headers.get("authorization"));
-  if (!expected || !presented) return false;
-  return serviceKeysMatch(presented, expected);
 }
 
 function recipientJson(
@@ -51,7 +43,7 @@ function recipientJson(
 }
 
 export async function GET(request: Request) {
-  if (!authorize(request)) return unauthorized();
+  if (!isServiceRequestAuthorized(request)) return unauthorized();
   const ref = parseRecipientToken(new URL(request.url).searchParams.get("ref"));
   if (!ref) return NextResponse.json({ error: "not_found" }, { status: 404 });
   const row = await findIgRecipient(ref);
@@ -60,7 +52,7 @@ export async function GET(request: Request) {
 }
 
 export async function POST(request: Request) {
-  if (!authorize(request)) return unauthorized();
+  if (!isServiceRequestAuthorized(request)) return unauthorized();
   let json: unknown;
   try {
     json = await request.json();
@@ -97,5 +89,11 @@ export async function POST(request: Request) {
   } catch {
     return NextResponse.json({ error: "send_failed" }, { status: 502 });
   }
-  return NextResponse.json({ sent: true });
+  if (!parsed.data.markConverted) return NextResponse.json({ sent: true });
+  const marked = await markRefConverted(ref);
+  return NextResponse.json({
+    sent: true,
+    converted: true,
+    cancelledNudges: marked?.cancelledNudges ?? 0,
+  });
 }

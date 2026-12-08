@@ -101,6 +101,13 @@ export function bearerToken(header: string | null): string | null {
   return match?.[1] ?? null;
 }
 
+export function isServiceRequestAuthorized(request: Request): boolean {
+  const expected = process.env[IG_SERVICE_KEY_ENV];
+  const presented = bearerToken(request.headers.get("authorization"));
+  if (!expected || !presented) return false;
+  return serviceKeysMatch(presented, expected);
+}
+
 export function serviceKeysMatch(presented: string, expected: string): boolean {
   if (!presented || !expected) return false;
   const left = Buffer.from(hashServiceToken(presented), "hex");

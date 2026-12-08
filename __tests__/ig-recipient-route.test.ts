@@ -2,7 +2,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const { mockPrisma, sendDirectMessage, createInstagramContext } = vi.hoisted(() => ({
   mockPrisma: {
-    igConversation: { findMany: vi.fn() },
+    igConversation: { findMany: vi.fn(), updateMany: vi.fn() },
+    igNudgeDelivery: { create: vi.fn(), updateMany: vi.fn() },
   },
   sendDirectMessage: vi.fn(),
   createInstagramContext: vi.fn(),
@@ -15,6 +16,7 @@ vi.mock("@/lib/instagram/provider", () => ({
 }));
 
 import { GET, POST } from "@/app/api/ig/recipient/route";
+import { POST as convert } from "@/app/api/ig/recipient/converted/route";
 import { hashRecipientId } from "@/lib/tracking/server";
 
 const ref = hashRecipientId("commenter_999");
@@ -67,6 +69,9 @@ describe("/api/ig/recipient", () => {
       instagramId: "ig_owner",
     });
     sendDirectMessage.mockResolvedValue({ message_id: "mid" });
+    mockPrisma.igConversation.updateMany.mockResolvedValue({ count: 1 });
+    mockPrisma.igNudgeDelivery.create.mockResolvedValue({});
+    mockPrisma.igNudgeDelivery.updateMany.mockResolvedValue({ count: 0 });
   });
 
   it("rejects a missing or wrong key", async () => {
@@ -161,5 +166,121 @@ describe("/api/ig/recipient", () => {
       remainingMs: 0,
     });
     expect(sendDirectMessage).not.toHaveBeenCalled();
+  });
+
+  it("marks the conversation converted only after the DM is sent", async () => {
+    mockPrisma.igConversation.findMany
+      .mockResolvedValueOnce([row(openedAt)])
+      .mockResolvedValueOnce([
+        {
+          id: "conv_1",
+          windowOpenedAt: openedAt,
+          convertedAt: null,
+          nudges: [],
+        },
+      ]);
+    const response = await POST(
+      authed("https://openreply.example/api/ig/recipient", {
+        method: "POST",
+        body: JSON.stringify({ ref, text: "Merci", markConverted: true }),
+      })
+    );
+    expect(response.status).toBe(200);
+    await expect(response.json()).resolves.toEqual({
+      sent: true,
+      converted: true,
+      cancelledNudges: 2,
+    });
+    expect(sendDirectMessage).toHaveBeenCalled();
+    expect(mockPrisma.igConversation.updateMany).toHaveBeenCalled();
+  });
+
+  it("does not mark converted when the DM fails", async () => {
+    sendDirectMessage.mockRejectedValue(new Error("no"));
+    const response = await POST(
+      authed("https://openreply.example/api/ig/recipient", {
+        method: "POST",
+        body: JSON.stringify({ ref, text: "Merci", markConverted: true }),
+      })
+    );
+    expect(response.status).toBe(502);
+    expect(mockPrisma.igConversation.updateMany).not.toHaveBeenCalled();
+  });
+
+  it("rejects a non-boolean markConverted", async () => {
+    const response = await POST(
+      authed("https://openreply.example/api/ig/recipient", {
+        method: "POST",
+        body: JSON.stringify({ ref, text: "Merci", markConverted: "yes" }),
+      })
+    );
+    expect(response.status).toBe(400);
+    expect(sendDirectMessage).not.toHaveBeenCalled();
+  });
+});
+
+describe("POST /api/ig/recipient/converted", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.stubEnv("IG_SERVICE_KEY", "test-service-key");
+    mockPrisma.igConversation.updateMany.mockResolvedValue({ count: 1 });
+    mockPrisma.igNudgeDelivery.create.mockResolvedValue({});
+    mockPrisma.igNudgeDelivery.updateMany.mockResolvedValue({ count: 0 });
+  });
+
+  it("rejects a missing key", async () => {
+    const response = await convert(
+      new Request("https://openreply.example/api/ig/recipient/converted", {
+        method: "POST",
+        body: JSON.stringify({ ref }),
+      })
+    );
+    expect(response.status).toBe(401);
+    await expect(response.json()).resolves.toEqual({ error: "unauthorized" });
+  });
+
+  it("rejects a body without ref", async () => {
+    const response = await convert(
+      authed("https://openreply.example/api/ig/recipient/converted", {
+        method: "POST",
+        body: JSON.stringify({}),
+      })
+    );
+    expect(response.status).toBe(400);
+    await expect(response.json()).resolves.toEqual({ error: "invalid_request" });
+  });
+
+  it("returns 404 when the ref is unknown", async () => {
+    mockPrisma.igConversation.findMany.mockResolvedValue([]);
+    const response = await convert(
+      authed("https://openreply.example/api/ig/recipient/converted", {
+        method: "POST",
+        body: JSON.stringify({ ref }),
+      })
+    );
+    expect(response.status).toBe(404);
+    await expect(response.json()).resolves.toEqual({ error: "not_found" });
+  });
+
+  it("converts and reports how many nudges were cancelled", async () => {
+    mockPrisma.igConversation.findMany.mockResolvedValue([
+      {
+        id: "conv_1",
+        windowOpenedAt: openedAt,
+        convertedAt: null,
+        nudges: [],
+      },
+    ]);
+    const response = await convert(
+      authed("https://openreply.example/api/ig/recipient/converted", {
+        method: "POST",
+        body: JSON.stringify({ ref }),
+      })
+    );
+    expect(response.status).toBe(200);
+    await expect(response.json()).resolves.toEqual({
+      converted: true,
+      cancelledNudges: 2,
+    });
   });
 });

@@ -9,6 +9,7 @@ CREATE TABLE "IgConversation" (
     "recipientHash" TEXT NOT NULL,
     "windowOpenedAt" TIMESTAMP(3),
     "linkSentAt" TIMESTAMP(3),
+    "convertedAt" TIMESTAMP(3),
     "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
     "updatedAt" TIMESTAMP(3) NOT NULL,
 
@@ -22,6 +23,7 @@ CREATE TABLE "IgNudgeDelivery" (
     "slot" TEXT NOT NULL,
     "kind" TEXT,
     "sentAt" TIMESTAMP(3),
+    "cancelledAt" TIMESTAMP(3),
     "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
 
     CONSTRAINT "IgNudgeDelivery_pkey" PRIMARY KEY ("id")
